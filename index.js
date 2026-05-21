@@ -262,7 +262,12 @@ export default async function fkill(inputs, options = {}) {
 		}
 	})));
 
-	const exists = await processExistsMultiple([...parsedInputsMap.values()]);
+	// On Windows force-kill paths, eager existence checks are expensive because they
+	// enumerate all processes. Defer existence probing until an actual kill error.
+	const shouldPrecheckExistence = !(process.platform === 'win32' && options.force);
+	const existingByInput = shouldPrecheckExistence
+		? await processExistsMultiple([...parsedInputsMap.values()])
+		: new Map();
 
 	const errors = [];
 
@@ -272,7 +277,15 @@ export default async function fkill(inputs, options = {}) {
 		try {
 			await killWithLimits(input, options);
 		} catch (error) {
-			if (!exists.get(parsedInput)) {
+			let exists = existingByInput.get(parsedInput);
+
+			if (exists === undefined) {
+				const dynamicExists = await processExistsMultiple([parsedInput]);
+				exists = dynamicExists.get(parsedInput);
+				existingByInput.set(parsedInput, exists);
+			}
+
+			if (!exists) {
 				errors.push(`Killing process ${input} failed: Process doesn't exist`);
 				return;
 			}
