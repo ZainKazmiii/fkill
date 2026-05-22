@@ -69,7 +69,9 @@ Force kill processes that did not exit within the given number of milliseconds.
 Type: `boolean`\
 Default: `true`
 
-Kill all child processes along with the parent process. *(Windows only)*
+Kill all child processes along with the parent process.
+
+On macOS and Linux, this currently applies to PID (or port) inputs.
 
 ##### ignoreCase
 
