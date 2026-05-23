@@ -31,6 +31,26 @@ async function waitForReady(pid) {
 	}
 }
 
+async function waitForChildPid(child) {
+	const timeout = 2000;
+
+	return await new Promise((resolve, reject) => {
+		const timer = setTimeout(() => {
+			reject(new Error(`Timed out waiting for child pid from process ${child.pid}`));
+		}, timeout);
+
+		child.stdout.once('data', data => {
+			clearTimeout(timer);
+			resolve(Number(data.toString().trim()));
+		});
+
+		child.once('exit', () => {
+			clearTimeout(timer);
+			reject(new Error(`Process ${child.pid} exited before reporting its child pid`));
+		});
+	});
+}
+
 test('pid', async () => {
 	const pid = await noopProcess();
 	await fkill(pid, {force: true});
@@ -285,6 +305,37 @@ test('waitForExit combined with forceAfterTimeout', async () => {
 });
 
 if (process.platform !== 'win32') {
+	test('tree kills child processes by default for pid input', async () => {
+		const parent = childProcess.spawn(process.execPath, ['fixture-tree.js'], {stdio: ['ignore', 'pipe', 'ignore']});
+		const childPid = await waitForChildPid(parent);
+
+		assert.strictEqual(await processExists(parent.pid), true);
+		assert.strictEqual(await processExists(childPid), true);
+
+		await fkill(parent.pid, {force: true});
+
+		await delay(100);
+		assert.strictEqual(await processExists(parent.pid), false);
+		assert.strictEqual(await processExists(childPid), false);
+	});
+
+	test('tree: false keeps child processes alive for pid input', async () => {
+		const parent = childProcess.spawn(process.execPath, ['fixture-tree.js'], {stdio: ['ignore', 'pipe', 'ignore']});
+		const childPid = await waitForChildPid(parent);
+
+		assert.strictEqual(await processExists(parent.pid), true);
+		assert.strictEqual(await processExists(childPid), true);
+
+		await fkill(parent.pid, {force: true, tree: false});
+
+		await delay(100);
+		assert.strictEqual(await processExists(parent.pid), false);
+		assert.strictEqual(await processExists(childPid), true);
+
+		await fkill(childPid, {force: true});
+		await noopProcessKilled(childPid);
+	});
+
 	test('kill process group with negative PID', async () => {
 		// Spawn a detached process - it becomes its own process group leader
 		const child = childProcess.spawn(process.execPath, ['fixture.js', '0'], {

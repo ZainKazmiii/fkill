@@ -196,6 +196,34 @@ const getCurrentProcessParentsPID = processes => {
 	return pids;
 };
 
+const getDescendantPids = (processes, rootPid) => {
+	const parentToChildren = new Map();
+	for (const processInfo of processes) {
+		const siblings = parentToChildren.get(processInfo.ppid) ?? [];
+		siblings.push(processInfo.pid);
+		parentToChildren.set(processInfo.ppid, siblings);
+	}
+
+	const descendants = [];
+	const stack = [...(parentToChildren.get(rootPid) ?? [])];
+	const seen = new Set();
+
+	while (stack.length > 0) {
+		const pid = stack.pop();
+		if (seen.has(pid)) {
+			continue;
+		}
+
+		seen.add(pid);
+		descendants.push(pid);
+		for (const childPid of parentToChildren.get(pid) ?? []) {
+			stack.push(childPid);
+		}
+	}
+
+	return descendants;
+};
+
 const waitForProcessExit = async (parsedInputsMap, timeout, silent) => {
 	const endTime = Date.now() + timeout;
 	let interval = ALIVE_CHECK_MIN_INTERVAL;
@@ -244,6 +272,20 @@ const killWithLimits = async (input, options) => {
 			}
 		}));
 		return;
+	}
+
+	if (
+		process.platform !== 'win32'
+		&& typeof input === 'number'
+		&& input > 0
+		&& options.tree !== false
+	) {
+		const processes = await psList();
+		const descendants = getDescendantPids(processes, input);
+		// Kill deepest descendants first to reduce orphaning.
+		for (const pid of descendants.reverse()) {
+			await kill(pid, options); // eslint-disable-line no-await-in-loop
+		}
 	}
 
 	await kill(input, options);
