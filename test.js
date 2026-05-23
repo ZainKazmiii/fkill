@@ -31,6 +31,18 @@ async function waitForReady(pid) {
 	}
 }
 
+async function waitForFile(filePath, timeout = 2000) {
+	const start = Date.now();
+
+	while (!fs.existsSync(filePath)) {
+		if (Date.now() - start > timeout) {
+			throw new Error(`File ${filePath} did not appear within ${timeout}ms`);
+		}
+
+		await delay(10); // eslint-disable-line no-await-in-loop
+	}
+}
+
 test('pid', async () => {
 	const pid = await noopProcess();
 	await fkill(pid, {force: true});
@@ -301,5 +313,43 @@ if (process.platform !== 'win32') {
 		await fkill(-pid, {force: true});
 
 		await noopProcessKilled(pid);
+	});
+
+	test('tree: true kills child process for PID input', async () => {
+		const markerPath = path.join(os.tmpdir(), `fkill-tree-${process.pid}-${Date.now()}-${Math.random()}.json`);
+		const parent = childProcess.spawn(process.execPath, ['fixture-tree-parent.js', markerPath], {stdio: 'ignore'});
+		const {pid: parentPid} = parent;
+
+		await waitForFile(markerPath);
+		const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+		const {childPid} = marker;
+
+		assert.strictEqual(await processExists(parentPid), true);
+		assert.strictEqual(await processExists(childPid), true);
+
+		await fkill(parentPid, {force: true, tree: true});
+
+		await delay(100);
+		assert.strictEqual(await processExists(parentPid), false);
+		assert.strictEqual(await processExists(childPid), false);
+	});
+
+	test('tree: false keeps child process alive for PID input', async () => {
+		const markerPath = path.join(os.tmpdir(), `fkill-tree-no-tree-${process.pid}-${Date.now()}-${Math.random()}.json`);
+		const parent = childProcess.spawn(process.execPath, ['fixture-tree-parent.js', markerPath], {stdio: 'ignore'});
+		const {pid: parentPid} = parent;
+
+		await waitForFile(markerPath);
+		const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+		const {childPid} = marker;
+
+		await fkill(parentPid, {force: true, tree: false});
+		await delay(100);
+
+		assert.strictEqual(await processExists(parentPid), false);
+		assert.strictEqual(await processExists(childPid), true);
+
+		// Cleanup orphaned child from the test.
+		await fkill(childPid, {force: true, tree: false, silent: true});
 	});
 }

@@ -196,6 +196,52 @@ const getCurrentProcessParentsPID = processes => {
 	return pids;
 };
 
+const getDescendantPids = (pid, processes) => {
+	const childrenByParent = new Map();
+
+	for (const process_ of processes) {
+		if (!childrenByParent.has(process_.ppid)) {
+			childrenByParent.set(process_.ppid, []);
+		}
+
+		childrenByParent.get(process_.ppid).push(process_.pid);
+	}
+
+	const descendants = [];
+	const queue = [pid];
+
+	while (queue.length > 0) {
+		const currentPid = queue.shift();
+		const children = childrenByParent.get(currentPid) ?? [];
+
+		for (const childPid of children) {
+			descendants.push(childPid);
+			queue.push(childPid);
+		}
+	}
+
+	return descendants;
+};
+
+const killTree = async (input, options) => {
+	if (process.platform === 'win32' || !options.tree || typeof input !== 'number') {
+		await kill(input, options);
+		return;
+	}
+
+	const processes = await psList();
+	const selfAndParents = new Set(getCurrentProcessParentsPID(processes));
+	const descendants = getDescendantPids(input, processes)
+		.filter(pid => !selfAndParents.has(pid));
+
+	// Kill leaf processes first to avoid orphaning parts of the subtree.
+	for (const childPid of descendants.reverse()) {
+		await kill(childPid, options); // eslint-disable-line no-await-in-loop
+	}
+
+	await kill(input, options);
+};
+
 const waitForProcessExit = async (parsedInputsMap, timeout, silent) => {
 	const endTime = Date.now() + timeout;
 	let interval = ALIVE_CHECK_MIN_INTERVAL;
@@ -246,7 +292,7 @@ const killWithLimits = async (input, options) => {
 		return;
 	}
 
-	await kill(input, options);
+	await killTree(input, options);
 };
 
 export default async function fkill(inputs, options = {}) {
